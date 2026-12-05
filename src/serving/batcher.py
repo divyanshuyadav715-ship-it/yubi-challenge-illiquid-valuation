@@ -44,6 +44,8 @@ class DynamicMicroBatcher:
 
         self._queue: Optional[asyncio.Queue[_BatchRequest]] = None
         self._worker_task: Optional[asyncio.Task[None]] = None
+        self._inflight_tasks: set[asyncio.Task[None]] = set()
+        self._concurrency_sem: Optional[asyncio.Semaphore] = None
         self._running = False
 
         # Telemetry
@@ -58,6 +60,7 @@ class DynamicMicroBatcher:
         if self._running:
             return
         self._queue = asyncio.Queue()
+        self._concurrency_sem = asyncio.Semaphore(4)
         self._running = True
         self._worker_task = asyncio.create_task(self._worker_loop())
 
@@ -71,6 +74,9 @@ class DynamicMicroBatcher:
             except asyncio.CancelledError:
                 pass
             self._worker_task = None
+        if self._inflight_tasks:
+            await asyncio.gather(*list(self._inflight_tasks), return_exceptions=True)
+            self._inflight_tasks.clear()
         if self._queue is not None:
             while not self._queue.empty():
                 req = self._queue.get_nowait()
@@ -155,6 +161,13 @@ class DynamicMicroBatcher:
                 except asyncio.TimeoutError:
                     break
 
+            task = asyncio.create_task(self._execute_batch_guarded(batch))
+            self._inflight_tasks.add(task)
+            task.add_done_callback(self._inflight_tasks.discard)
+
+    async def _execute_batch_guarded(self, batch: List[_BatchRequest]) -> None:
+        assert self._concurrency_sem is not None
+        async with self._concurrency_sem:
             await self._execute_batch(batch)
 
     async def _execute_batch(self, batch: List[_BatchRequest]) -> None:

@@ -208,31 +208,40 @@ class IlliquidValuationEngine:
         self.disp_high.fit(X_disp, res_hi)
 
         self.calibrate(calib_df, target_col=target_col)
+        self._configure_inference_boosters()
         self.is_fitted_ = True
         return self
+
+    def _configure_inference_boosters(self) -> None:
+        """Set single-thread inference on boosters to prevent OpenMP thread contention under load."""
+        for model in (self.model_low, self.model_med, self.model_high, self.disp_low, self.disp_high):
+            if model is not None:
+                model.set_params(n_jobs=1)
+                model.get_booster().set_param({"nthread": 1})
 
     def _predict_raw_sorted_quantiles(self, X: np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
         """Predict [q_low, q_med, q_high] enforcing non-crossing and monotone dispersion."""
         if self.model_low is None or self.model_med is None or self.model_high is None:
             raise RuntimeError("Engine models have not been trained or loaded.")
 
+        X_f32 = np.ascontiguousarray(X, dtype=np.float32)
         base_pred = (
             self.base_anchor.predict(X[:, self.base_anchor_indices_]).astype(np.float64)
             if self.base_anchor is not None
             else np.zeros(X.shape[0], dtype=np.float64)
         )
-        q_med = base_pred + self.model_med.predict(X).astype(np.float64)
+        q_med = base_pred + self.model_med.get_booster().inplace_predict(X_f32).astype(np.float64)
         if self.disp_low is not None and self.disp_high is not None:
-            X_disp = self.feature_extractor.to_dispersion_matrix(X)
-            s_lo = np.maximum(1.0, self.disp_low.predict(X_disp).astype(np.float64))
-            s_hi = np.maximum(1.0, self.disp_high.predict(X_disp).astype(np.float64))
+            X_disp = np.ascontiguousarray(self.feature_extractor.to_dispersion_matrix(X_f32), dtype=np.float32)
+            s_lo = np.maximum(1.0, self.disp_low.get_booster().inplace_predict(X_disp).astype(np.float64))
+            s_hi = np.maximum(1.0, self.disp_high.get_booster().inplace_predict(X_disp).astype(np.float64))
             return q_med - s_lo, q_med, q_med + s_hi
 
         raw = np.column_stack(
             [
-                base_pred + self.model_low.predict(X),
+                base_pred + self.model_low.get_booster().inplace_predict(X_f32),
                 q_med,
-                base_pred + self.model_high.predict(X),
+                base_pred + self.model_high.get_booster().inplace_predict(X_f32),
             ]
         ).astype(np.float64)
         sorted_q = np.sort(raw, axis=1)
@@ -331,13 +340,31 @@ class IlliquidValuationEngine:
         if not self.is_fitted_:
             raise RuntimeError("IlliquidValuationEngine must be fitted or loaded before prediction.")
 
-        df = records_to_dataframe(inputs)
-        if len(df) == 0:
-            return {}
+        is_instrument_seq = (
+            isinstance(inputs, (list, tuple)) and len(inputs) > 0 and isinstance(inputs[0], BondInstrument)
+        )
+        if is_instrument_seq:
+            inst_list: Sequence[BondInstrument] = inputs  # type: ignore[assignment]
+            X = self.feature_extractor.transform(inst_list)
+            tiers = np.array([b.liquidity_tier for b in inst_list], dtype=object)
+            ttm = np.clip(np.array([b.years_to_maturity for b in inst_list], dtype=np.float64), 1e-4, 100.0)
+            fv = np.array([b.face_value for b in inst_list], dtype=np.float64)
+            cr = np.array([b.coupon_rate for b in inst_list], dtype=np.float64)
+            cf = np.array([b.coupon_freq for b in inst_list], dtype=np.int64)
+            ids = np.array([b.instrument_id for b in inst_list], dtype=object)
+        else:
+            df = records_to_dataframe(inputs)
+            if len(df) == 0:
+                return {}
+            X = self.feature_extractor.transform(df)
+            tiers = df["liquidity_tier"].astype(str).to_numpy()
+            ttm = np.clip(pd.to_numeric(df["years_to_maturity"]).to_numpy(dtype=np.float64), 1e-4, 100.0)
+            fv = pd.to_numeric(df["face_value"]).to_numpy(dtype=np.float64) if "face_value" in df.columns else np.full(len(df), 100.0)
+            cr = pd.to_numeric(df["coupon_rate"]).to_numpy(dtype=np.float64)
+            cf = pd.to_numeric(df["coupon_freq"]).to_numpy(dtype=np.int64)
+            ids = df["instrument_id"].astype(str).to_numpy() if "instrument_id" in df.columns else np.array([f"BOND_{i}" for i in range(len(df))])
 
-        X = self.feature_extractor.transform(df)
         q_low, q_med, q_high = self._predict_raw_sorted_quantiles(X)
-        tiers = df["liquidity_tier"].astype(str).to_numpy()
 
         spread_low, spread_point, spread_high, conf = self._resolve_spread_intervals(
             q_low=q_low,
@@ -348,10 +375,6 @@ class IlliquidValuationEngine:
         )
 
         active_curve = curve_override or self.curve
-        ttm = np.clip(pd.to_numeric(df["years_to_maturity"]).to_numpy(dtype=np.float64), 1e-4, 100.0)
-        fv = pd.to_numeric(df["face_value"]).to_numpy(dtype=np.float64) if "face_value" in df.columns else np.full(len(df), 100.0)
-        cr = pd.to_numeric(df["coupon_rate"]).to_numpy(dtype=np.float64)
-        cf = pd.to_numeric(df["coupon_freq"]).to_numpy(dtype=np.int64)
 
         rf_yields = active_curve.yield_at(ttm)
         ytm_lower = np.clip(rf_yields + spread_low / 1e4, MIN_VALID_YTM, MAX_VALID_YTM)
@@ -367,7 +390,7 @@ class IlliquidValuationEngine:
         width_bps = np.maximum(0.0, spread_high - spread_low)
 
         return {
-            "instrument_id": df["instrument_id"].astype(str).to_numpy() if "instrument_id" in df.columns else np.array([f"BOND_{i}" for i in range(len(df))]),
+            "instrument_id": ids,
             "liquidity_tier": tiers,
             "predicted_spread_bps": spread_point,
             "spread_lower_bps": spread_low,
@@ -381,7 +404,7 @@ class IlliquidValuationEngine:
             "modified_duration": mod_duration,
             "dv01": dv01,
             "uncertainty_width_bps": width_bps,
-            "confidence_level": np.full(len(df), conf, dtype=np.float64),
+            "confidence_level": np.full(len(ids), conf, dtype=np.float64),
         }
 
     def predict_batch(
@@ -500,5 +523,6 @@ class IlliquidValuationEngine:
         engine.calib_norm_scores_by_tier_ = payload["calib_norm_scores_by_tier"]
         engine.mondrian_quantiles_ = payload["mondrian_quantiles"]
         engine.global_quantile_ = float(payload["global_quantile"])
+        engine._configure_inference_boosters()
         engine.is_fitted_ = True
         return engine

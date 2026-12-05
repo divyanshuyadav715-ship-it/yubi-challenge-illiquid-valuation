@@ -152,9 +152,14 @@ class BondFeatureExtractor(BaseEstimator, TransformerMixin):
         return np.clip(arr, lo, hi)
 
     def transform(
-        self, X: Union[pd.DataFrame, Sequence[BondInstrument], Sequence[Mapping[str, object]]]
+        self, X: Union[pd.DataFrame, Sequence[BondInstrument], Sequence[Mapping[str, object]], BondInstrument]
     ) -> np.ndarray:
         """Transform bond records into a deterministic float64 feature matrix."""
+        if isinstance(X, BondInstrument):
+            return self._transform_instruments([X])
+        if isinstance(X, (list, tuple)) and X and isinstance(X[0], BondInstrument):
+            return self._transform_instruments(X)  # type: ignore[arg-type]
+
         df = records_to_dataframe(X)
         n = len(df)
         if n == 0:
@@ -219,6 +224,72 @@ class BondFeatureExtractor(BaseEstimator, TransformerMixin):
 
         features = np.hstack([base_cols, sector_ohe, tier_ohe])
         return np.nan_to_num(features, nan=0.0, posinf=1e6, neginf=-1e6)
+
+    def _transform_instruments(self, instruments: Sequence[BondInstrument]) -> np.ndarray:
+        """Zero-DataFrame vectorized feature extraction for BondInstrument sequences."""
+        n = len(instruments)
+        out = np.zeros((n, len(self.feature_names_)), dtype=np.float64)
+        sector_offset = len(FEATURE_SPECS)
+        tier_offset = sector_offset + len(SECTORS)
+        sector_idx_map = {s: idx for idx, s in enumerate(SECTORS)}
+
+        for i, b in enumerate(instruments):
+            rating = float(np.clip(b.credit_rating_notch, *NUMERIC_BOUNDS["credit_rating_notch"]))
+            issue_size = float(np.clip(b.issue_size_mm, *NUMERIC_BOUNDS["issue_size_mm"]))
+            days = float(np.clip(b.days_since_last_trade, *NUMERIC_BOUNDS["days_since_last_trade"]))
+            bid_ask = float(np.clip(b.bid_ask_proxy_bps, *NUMERIC_BOUNDS["bid_ask_proxy_bps"]))
+            comp_spread = float(
+                np.clip(b.comparable_liquid_spread_bps, *NUMERIC_BOUNDS["comparable_liquid_spread_bps"])
+            )
+            comp_dist = float(np.clip(b.comparable_distance, *NUMERIC_BOUNDS["comparable_distance"]))
+            vol = float(np.clip(b.market_volatility_regime, *NUMERIC_BOUNDS["market_volatility_regime"]))
+            ttm = float(np.clip(b.years_to_maturity, *NUMERIC_BOUNDS["years_to_maturity"]))
+            coupon = float(np.clip(b.coupon_rate, *NUMERIC_BOUNDS["coupon_rate"]))
+            freq = float(np.clip(b.coupon_freq, *NUMERIC_BOUNDS["coupon_freq"]))
+
+            log_issue = float(np.log(issue_size))
+            log1p_days = float(np.log1p(days))
+            size_scarcity = max(0.0, 7.2 - log_issue)
+            if ttm < 1.0:
+                mat_bucket = 0.0
+            elif ttm < 3.0:
+                mat_bucket = 1.0
+            elif ttm < 7.0:
+                mat_bucket = 2.0
+            elif ttm < 15.0:
+                mat_bucket = 3.0
+            else:
+                mat_bucket = 4.0
+
+            tier_ord = float(TIER_ORDINAL_MAP.get(b.liquidity_tier, 2))
+            out[i, 0] = rating
+            out[i, 1] = rating * rating
+            out[i, 2] = max(0.0, rating - 10.0) ** 2
+            out[i, 3] = log_issue
+            out[i, 4] = log1p_days
+            out[i, 5] = days
+            out[i, 6] = log1p_days * vol
+            out[i, 7] = log1p_days * size_scarcity
+            out[i, 8] = comp_spread
+            out[i, 9] = comp_dist
+            out[i, 10] = comp_spread * comp_dist
+            out[i, 11] = bid_ask
+            out[i, 12] = vol
+            out[i, 13] = ttm
+            out[i, 14] = float(np.log1p(ttm))
+            out[i, 15] = mat_bucket
+            out[i, 16] = coupon
+            out[i, 17] = freq
+            out[i, 18] = tier_ord
+
+            s_idx = sector_idx_map.get(b.sector)
+            if s_idx is not None:
+                out[i, sector_offset + s_idx] = 1.0
+            t_idx = TIER_ORDINAL_MAP.get(b.liquidity_tier)
+            if t_idx is not None:
+                out[i, tier_offset + t_idx] = 1.0
+
+        return out
 
     def get_feature_names_out(self, input_features: object = None) -> np.ndarray:
         """Return feature names for scikit-learn compatibility."""
