@@ -1,6 +1,6 @@
 **Submission Header:** Problem 2 – Illiquid Asset Valuation & Uncertainty Calibration
 **Candidate Name:** Divyanshu Yadav
-**Institution & Roll Identifier:** [College Name | Roll Number]
+**Institution & Roll Identifier:** VIT BHOPAL UNIVERSITY | 23BAI10116
 **GitHub Repository Link:** https://github.com/divyanshuyadav715-ship-it/yubi-challenge-illiquid-valuation
 **Target Commit Hash:** Submit `git rev-parse HEAD` (verified code commit: `b7385de`)
 
