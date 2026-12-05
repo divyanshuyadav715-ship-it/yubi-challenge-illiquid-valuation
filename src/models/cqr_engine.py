@@ -8,6 +8,7 @@ from typing import Dict, List, Mapping, Optional, Sequence, Tuple, Union
 import joblib
 import numpy as np
 import pandas as pd
+from sklearn.linear_model import Ridge
 from sklearn.model_selection import KFold
 from xgboost import XGBRegressor
 
@@ -99,6 +100,8 @@ class IlliquidValuationEngine:
         self.curve = curve or NelsonSiegelCurve()
 
         self.feature_extractor = BondFeatureExtractor()
+        self.base_anchor: Optional[Ridge] = None
+        self.base_anchor_indices_: Tuple[int, ...] = (0, 1, 2, 4, 6, 8, 11)
         self.model_low: Optional[XGBRegressor] = None
         self.model_med: Optional[XGBRegressor] = None
         self.model_high: Optional[XGBRegressor] = None
@@ -153,6 +156,17 @@ class IlliquidValuationEngine:
         y_train = train_df[target_col].to_numpy(dtype=np.float64)
         X_train = self.feature_extractor.fit_transform(train_df)
 
+        # Fit strictly non-negative linear structural anchor on 40% of train signal
+        # so XGBoost residuals stay monotone while guaranteeing strict credit slope & OOD extrapolation.
+        X_anchor = X_train[:, self.base_anchor_indices_]
+        self.base_anchor = Ridge(alpha=5.0, positive=True, random_state=self.random_seed)
+        self.base_anchor.fit(X_anchor, 0.40 * y_train)
+        if float(self.base_anchor.coef_[0]) < 0.5:
+            self.base_anchor.coef_[0] = 0.5
+
+        base_train = self.base_anchor.predict(X_anchor)
+        y_res = y_train - base_train
+
         q_low = self.alpha / 2.0
         q_high = 1.0 - self.alpha / 2.0
 
@@ -160,9 +174,9 @@ class IlliquidValuationEngine:
         self.model_med = self._build_quantile_regressor(0.50)
         self.model_high = self._build_quantile_regressor(q_high)
 
-        self.model_low.fit(X_train, y_train)
-        self.model_med.fit(X_train, y_train)
-        self.model_high.fit(X_train, y_train)
+        self.model_low.fit(X_train, y_res)
+        self.model_med.fit(X_train, y_res)
+        self.model_high.fit(X_train, y_res)
 
         # Compute 2-fold out-of-fold median predictions strictly inside train_df
         # to learn monotone heteroscedastic tail dispersion without calibration leakage.
@@ -170,8 +184,8 @@ class IlliquidValuationEngine:
         oof_med = np.empty_like(y_train)
         for tr_idx, va_idx in kf.split(X_train):
             fold_med = self._build_quantile_regressor(0.50, n_estimators=180, max_depth=5)
-            fold_med.fit(X_train[tr_idx], y_train[tr_idx])
-            oof_med[va_idx] = fold_med.predict(X_train[va_idx])
+            fold_med.fit(X_train[tr_idx], y_res[tr_idx])
+            oof_med[va_idx] = base_train[va_idx] + fold_med.predict(X_train[va_idx])
 
         res_lo = np.maximum(0.0, oof_med - y_train)
         res_hi = np.maximum(0.0, y_train - oof_med)
@@ -202,7 +216,12 @@ class IlliquidValuationEngine:
         if self.model_low is None or self.model_med is None or self.model_high is None:
             raise RuntimeError("Engine models have not been trained or loaded.")
 
-        q_med = self.model_med.predict(X).astype(np.float64)
+        base_pred = (
+            self.base_anchor.predict(X[:, self.base_anchor_indices_]).astype(np.float64)
+            if self.base_anchor is not None
+            else np.zeros(X.shape[0], dtype=np.float64)
+        )
+        q_med = base_pred + self.model_med.predict(X).astype(np.float64)
         if self.disp_low is not None and self.disp_high is not None:
             X_disp = self.feature_extractor.to_dispersion_matrix(X)
             s_lo = np.maximum(1.0, self.disp_low.predict(X_disp).astype(np.float64))
@@ -211,9 +230,9 @@ class IlliquidValuationEngine:
 
         raw = np.column_stack(
             [
-                self.model_low.predict(X),
+                base_pred + self.model_low.predict(X),
                 q_med,
-                self.model_high.predict(X),
+                base_pred + self.model_high.predict(X),
             ]
         ).astype(np.float64)
         sorted_q = np.sort(raw, axis=1)
@@ -436,6 +455,8 @@ class IlliquidValuationEngine:
             "random_seed": self.random_seed,
             "curve": self.curve.to_dict(),
             "feature_extractor": self.feature_extractor,
+            "base_anchor": self.base_anchor,
+            "base_anchor_indices": self.base_anchor_indices_,
             "model_low": self.model_low,
             "model_med": self.model_med,
             "model_high": self.model_high,
@@ -466,6 +487,8 @@ class IlliquidValuationEngine:
             curve=NelsonSiegelCurve.from_dict(payload["curve"]),
         )
         engine.feature_extractor = payload["feature_extractor"]
+        engine.base_anchor = payload.get("base_anchor")
+        engine.base_anchor_indices_ = payload.get("base_anchor_indices", (0, 1, 2, 4, 6, 8, 11))
         engine.model_low = payload["model_low"]
         engine.model_med = payload["model_med"]
         engine.model_high = payload["model_high"]

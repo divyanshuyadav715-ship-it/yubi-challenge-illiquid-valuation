@@ -112,10 +112,17 @@ def _simulate_bonds(
     tier_spread_component = np.empty(n_samples, dtype=np.float64)
     base_noise_scale = np.empty(n_samples, dtype=np.float64)
 
-    market_volatility_regime = np.round(
-        np.clip(rng.gamma(shape=(vol_mean / vol_std) ** 2, scale=(vol_std ** 2) / vol_mean, size=n_samples), 0.4, 6.0),
-        4,
+    vol_base = rng.gamma(
+        shape=(vol_mean / vol_std) ** 2,
+        scale=(vol_std ** 2) / vol_mean,
+        size=n_samples,
     )
+    # In baseline markets, ~10% of observations capture brief volatility episodes so trees learn high-vol slopes
+    if systemic_spread_shift_bps == 0.0:
+        spike_mask = rng.random(n_samples) < 0.10
+        vol_base = np.where(spike_mask, vol_base + rng.uniform(0.5, 1.3, size=n_samples), vol_base)
+
+    market_volatility_regime = np.round(np.clip(vol_base, 0.4, 6.0), 4)
 
     for idx, tier in enumerate(LIQUIDITY_TIERS):
         mask = tiers == tier
@@ -157,13 +164,14 @@ def _simulate_bonds(
     # Maturity slope of credit spread
     maturity_term_bps = (12.0 + 1.8 * credit_rating_notch) * np.log1p(years_to_maturity) / np.log1p(10.0)
 
-    # Comparable liquid spread tracks credit + sector + maturity with tracking error proportional to distance
+    # Comparable liquid spread tracks credit + sector + maturity + systemic market widening
     comp_tracking_noise = rng.normal(0.0, 12.0 + 25.0 * comparable_distance)
     comparable_liquid_spread_bps = np.round(
         np.maximum(
             2.0,
             credit_base_bps * sector_mult * (0.85 + 0.15 * market_volatility_regime)
             + 0.7 * maturity_term_bps
+            + systemic_spread_shift_bps * (0.65 + 0.05 * credit_rating_notch)
             + comp_tracking_noise,
         ),
         2,
@@ -187,15 +195,15 @@ def _simulate_bonds(
     )
     microstructure_bps = 0.38 * bid_ask_proxy_bps
 
-    # Structural expected spread
+    # Structural expected spread (anchored by credit curve + observable liquid comps + illiquidity)
     expected_spread_bps = (
-        credit_base_bps * sector_mult * (0.78 + 0.22 * market_volatility_regime)
-        + 0.18 * comparable_liquid_spread_bps
-        + maturity_term_bps
+        0.55 * credit_base_bps * sector_mult * (0.78 + 0.22 * market_volatility_regime)
+        + 0.45 * comparable_liquid_spread_bps
+        + 0.65 * maturity_term_bps
         + staleness_premium_bps
         + microstructure_bps
         + tier_spread_component
-        + systemic_spread_shift_bps * (0.65 + 0.05 * credit_rating_notch)
+        + 0.20 * systemic_spread_shift_bps * (0.65 + 0.05 * credit_rating_notch)
     )
 
     # Heteroscedastic aleatoric + epistemic spread noise (larger for illiquid/stale/small/high-vol/distant-comp)
