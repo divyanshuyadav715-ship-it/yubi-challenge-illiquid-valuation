@@ -1,4 +1,4 @@
-.PHONY: install train test benchmark serve ui loadtest run
+.PHONY: install train test benchmark serve ui loadtest run docker-build docker-run
 
 PYTHON ?= python
 
@@ -25,3 +25,9 @@ loadtest:
 
 run:
 	$(PYTHON) -m src.evaluation.run_pipeline
+
+docker-build:
+	docker build -t yubi-valuation .
+
+docker-run:
+	docker run --rm yubi-valuation
