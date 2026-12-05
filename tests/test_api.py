@@ -34,6 +34,10 @@ def _sample_bond_payload(instrument_id: str = "TEST_001", **overrides) -> Dict[s
 
 def test_health_metrics_and_single_valuation_with_cache_hit() -> None:
     with TestClient(app) as client:
+        resp_root = client.get("/", follow_redirects=False)
+        assert resp_root.status_code in (302, 307)
+        assert resp_root.headers["location"] == "/docs"
+
         resp_health = client.get("/health")
         assert resp_health.status_code == 200
         health_data = resp_health.json()

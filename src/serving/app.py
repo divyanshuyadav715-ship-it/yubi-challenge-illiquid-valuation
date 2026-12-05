@@ -12,7 +12,7 @@ from typing import Any, List, Optional
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 
 from src.config import settings
 from src.domain.schemas import BondInstrument, ValuationResult
@@ -80,6 +80,12 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
         status_code=422,
         content={"detail": jsonable_encoder(sanitized)},
     )
+
+
+@app.get("/", include_in_schema=False)
+async def root_redirect() -> RedirectResponse:
+    """Redirect browser root visits directly to interactive Swagger UI."""
+    return RedirectResponse(url="/docs")
 
 
 @app.get("/health")
