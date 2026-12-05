@@ -47,15 +47,26 @@ docker run --rm yubi-valuation
 
 ## API, Load Testing & Streamlit UI
 
+### Localhost Service URLs
+- **Interactive Streamlit Dashboard:** http://localhost:8501
+- **FastAPI Inference Base URL:** http://localhost:8000
+- **Interactive Swagger / OpenAPI Docs:** http://localhost:8000/docs
+- **Health & Telemetry Endpoints:** http://localhost:8000/health | http://localhost:8000/v1/metrics
+
+### Launch Commands (Local or Docker)
 ```bash
-# 1. Start FastAPI Inference Server (port 8000)
+# 1. Start FastAPI Inference Server -> http://localhost:8000 (Swagger: http://localhost:8000/docs)
 make serve
+# Or directly: python -m uvicorn src.serving.app:app --host 0.0.0.0 --port 8000
+# Or via Docker: docker run --rm -p 8000:8000 yubi-valuation python -m uvicorn src.serving.app:app --host 0.0.0.0 --port 8000
 
-# 2. Run 30s Locust Load Test (100 concurrent users)
-make loadtest
-
-# 3. Launch Interactive Streamlit Calibration Dashboard (port 8501)
+# 2. Launch Interactive Streamlit Dashboard -> http://localhost:8501
 make ui
+# Or directly: python -m streamlit run src/ui/dashboard.py --server.port 8501
+# Or via Docker: docker run --rm -p 8501:8501 yubi-valuation python -m streamlit run src/ui/dashboard.py --server.port 8501 --server.address 0.0.0.0
+
+# 3. Run 30s Locust Load Test (100 concurrent users against http://127.0.0.1:8000)
+make loadtest
 
 # 4. Run Automated Pytest Suite (66 unit, API, invariant & concurrency tests)
 make test
