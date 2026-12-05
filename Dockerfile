@@ -12,7 +12,10 @@ RUN apt-get update && \
     rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# Use official CPU-only XGBoost wheel (5.6 MB vs 468 MB CUDA/NCCL bundle) for fast, reproducible container builds
+RUN python -c "open('/tmp/reqs.txt', 'w').write(open('requirements.txt').read().replace('xgboost==', 'xgboost-cpu=='))" && \
+    pip install --no-cache-dir -r /tmp/reqs.txt && \
+    rm -f /tmp/reqs.txt
 
 COPY pyproject.toml Makefile ./
 COPY src/ ./src/

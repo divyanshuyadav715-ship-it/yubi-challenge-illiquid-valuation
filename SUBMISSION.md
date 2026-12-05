@@ -2,7 +2,7 @@
 **Candidate Name:** Divyanshu Yadav
 **Institution & Roll Identifier:** VIT BHOPAL UNIVERSITY | 23BAI10116
 **GitHub Repository Link:** https://github.com/divyanshuyadav715-ship-it/yubi-challenge-illiquid-valuation
-**Target Commit Hash:** Submit `git rev-parse HEAD` (verified code commit: `b7385de`)
+**Target Commit Hash:** Submit `git rev-parse HEAD` (see frozen GitHub `main` SHA)
 
 ## 1. Problem Definition
 
@@ -43,7 +43,7 @@ Automated tests (`tests/test_invariants.py`, `66` checks) verify:
 - **Test (`n=1,800`, 90% nominal):** Spread MAE `44.74 bps` (RMSE `92.15`), Price MAE `$1.54`, Coverage `91.06%`, Mean Width `196.42 bps`, Winkler `260.93 bps`, **ECE `0.0094`** (`50%->48.3%`, `80%->80.6%`, `90%->91.1%`, `95%->95.5%`).
 - **Tiers:** `HIGH` `90.32%` / `24.20 bps`; `MEDIUM` `90.15%` / `77.84 bps`; `LOW` `93.10%` / `218.29 bps`; `DISTRESSED` `90.61%` / `708.08 bps`.
 - **Stress (`n=2,000`):** Coverage `84.45%`, Spread MAE `71.03 bps`, Price MAE `$2.18`.
-- **Throughput:** Single `p50/p95/p99` = `9.37 / 13.96 / 16.66 ms`; `5,000`-bond batch = **`28,375.1 bonds/s`**. 30s Locust (`100` users, 1 Uvicorn worker): **`108.17 req/s`** (`3,213` requests, `19,053` valuations, `0.00%` failures, avg batch `20.28`, HTTP `p50/p95 = 610/2200 ms`).
+- **Throughput:** Single `p50/p95/p99` = `9.37 / 13.96 / 16.66 ms`; `5,000`-bond batch = **`28,375.1 bonds/s`**. 30s Locust (`100` users, 1 Uvicorn worker): **`108.17 req/s`** (`3,213` requests, `19,053` valuations, `0.00%` failures, avg batch `20.28`, HTTP `p50/p95 = 610/2200 ms`). Linux `docker run` (`Python 3.11.18`, `xgboost-cpu`) passed end-to-end in **`52.53 s`** (`exit 0`, `66/66` tests, `90.89%` coverage, `ECE 0.0081`, `29,398.1 bonds/s`).
 
 ## 7. Trade-Off Analysis & Scalability Limits
 
