@@ -1,0 +1,15 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "yubi-illiquid-valuation"
+version = "0.1.0"
+description = "Hybrid Quantitative & Mondrian Conformal ML Engine for Illiquid Fixed-Income Valuation"
+readme = "README.md"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "-ra"
