@@ -48,8 +48,7 @@ docker run --rm yubi-valuation
 ## Live Interactive UI, API & Load Testing
 
 ### Live Interactive Valuation Dashboard
-Run the command below and open the interactive dashboard:
-- **Live Interactive UI:** http://localhost:8501
+- **Live Interactive UI (Streamlit Cloud):** https://yubi-challenge-illiquid-valuation-kyxwi3s9baacpt9wtav4en.streamlit.app/
 
 ### Launch Commands (Local or Docker)
 ```bash
