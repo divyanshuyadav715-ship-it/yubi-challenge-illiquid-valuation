@@ -3,7 +3,14 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
+import sys
 from typing import Dict
+
+# Ensure project root is importable when launched via Streamlit Cloud (src/ui/dashboard.py)
+_PROJECT_ROOT = Path(__file__).resolve().parents[2]
+if str(_PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(_PROJECT_ROOT))
 
 import numpy as np
 import plotly.graph_objects as go
@@ -54,13 +61,13 @@ st.markdown(
 @st.cache_resource
 def load_engine() -> IlliquidValuationEngine:
     if not settings.model_path.exists():
-        run_pipeline()
+        run_pipeline(run_tests=False)
     return IlliquidValuationEngine.load(settings.model_path)
 
 
 def load_benchmark_report() -> Dict[str, object]:
     if not settings.benchmark_report_path.exists():
-        return run_pipeline()
+        return run_pipeline(run_tests=False)
     return json.loads(settings.benchmark_report_path.read_text(encoding="utf-8"))
 
 
@@ -198,7 +205,7 @@ with tab1:
             height=410,
             margin=dict(l=40, r=20, t=45, b=40),
         )
-        st.plotly_chart(fig_yp, use_container_width=True)
+        st.plotly_chart(fig_yp, width="stretch")
 
 with tab2:
     report = load_benchmark_report()
@@ -241,7 +248,7 @@ with tab2:
             yaxis_title="Held-Out Empirical Coverage (%)",
             height=420,
         )
-        st.plotly_chart(fig_cal, use_container_width=True)
+        st.plotly_chart(fig_cal, width="stretch")
 
     with c_right:
         st.subheader("Uncertainty Width Distribution by Liquidity Tier")
@@ -270,7 +277,7 @@ with tab2:
             xaxis_title="Liquidity Tier",
             height=465,
         )
-        st.plotly_chart(fig_box, use_container_width=True)
+        st.plotly_chart(fig_box, width="stretch")
 
 with tab3:
     report = load_benchmark_report()
@@ -319,7 +326,7 @@ with tab3:
             plot_bgcolor="#131a2a",
             height=380,
         )
-        st.plotly_chart(comp_fig, use_container_width=True)
+        st.plotly_chart(comp_fig, width="stretch")
 
     with s2:
         st.markdown("**Held-Out Tier Calibration Summary (90% Nominal)**")
@@ -335,10 +342,10 @@ with tab3:
                     "Winkler Score": f"{stats['winkler_score_bps']:.1f}",
                 }
             )
-        st.dataframe(tier_rows, use_container_width=True, hide_index=True)
+        st.dataframe(tier_rows, width="stretch", hide_index=True)
 
         if st.button("Re-Run End-to-End Pipeline & Refresh Benchmarks"):
             with st.spinner("Running full pipeline..."):
-                run_pipeline()
+                run_pipeline(run_tests=False)
             st.cache_resource.clear()
             st.rerun()

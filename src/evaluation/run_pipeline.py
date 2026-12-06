@@ -90,8 +90,8 @@ def _run_latency_and_throughput_benchmark(
     }
 
 
-def run_pipeline() -> Dict[str, object]:
-    """Execute full end-to-end generation, training, calibration, tests, and benchmarks."""
+def run_pipeline(run_tests: bool = True) -> Dict[str, object]:
+    """Execute end-to-end generation, training, calibration, optional tests, and benchmarks."""
     t_pipeline_start = time.perf_counter()
     print("=== Yubi Illiquid Asset Valuation & Uncertainty Calibration Pipeline ===")
     print(f"Seed={settings.random_seed} | Python={sys.version.split()[0]} | Platform={platform.platform()}")
@@ -124,12 +124,16 @@ def run_pipeline() -> Dict[str, object]:
     print(f"[1/4] Trained & calibrated CQR engine in {train_seconds:.2f}s -> {model_path}")
 
     # 3. Run full pytest unit + calibration + API + invariant suite
-    t2 = time.perf_counter()
-    exit_code = pytest.main(["-q", "tests"])
-    pytest_seconds = time.perf_counter() - t2
-    if exit_code != 0:
-        raise RuntimeError(f"Pytest invariant/unit suite failed with exit code {exit_code}.")
-    print(f"[2/4] All automated pytest unit, API, and invariant tests passed in {pytest_seconds:.2f}s")
+    pytest_seconds = 0.0
+    if run_tests:
+        t2 = time.perf_counter()
+        exit_code = pytest.main(["-q", "tests"])
+        pytest_seconds = time.perf_counter() - t2
+        if exit_code != 0:
+            raise RuntimeError(f"Pytest invariant/unit suite failed with exit code {exit_code}.")
+        print(f"[2/4] All automated pytest unit, API, and invariant tests passed in {pytest_seconds:.2f}s")
+    else:
+        print("[2/4] Skipped pytest suite during lightweight UI bootstrap")
 
     # 4. Evaluate out-of-sample test + calibration curve + stress regime
     preds_test = engine.predict_arrays(test_df)
